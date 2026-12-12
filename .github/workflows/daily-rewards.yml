@@ -78,8 +78,37 @@ jobs:
                   FORCE_HEADLESS: 'true'
                   CONFIG_HEADLESS: 'true'
                   NODE_OPTIONS: --disable-warning=ExperimentalWarning
-              run: npm start
+              run: |
+                  set -o pipefail
+                  npm start 2>&1 | tee /tmp/rewards.log
+
+            - name: Publish sanitized run summary
+              if: always()
+              env:
+                  ACCOUNT_1_EMAIL: ${{ secrets.ACCOUNT_1_EMAIL }}
+                  ACCOUNT_1_PASSWORD: ${{ secrets.ACCOUNT_1_PASSWORD }}
+                  ACCOUNT_1_TOTP_SECRET: ${{ secrets.ACCOUNT_1_TOTP_SECRET }}
+                  ACCOUNT_1_RECOVERY_EMAIL: ${{ secrets.ACCOUNT_1_RECOVERY_EMAIL }}
+              run: |
+                  node -e '
+                    const fs = require("node:fs");
+                    if (!fs.existsSync("/tmp/rewards.log")) process.exit(0);
+                    let log = fs.readFileSync("/tmp/rewards.log", "utf8");
+                    log = log.replace(/\x1b\[[0-9;]*m/g, "");
+                    const secrets = [
+                      process.env.ACCOUNT_1_EMAIL,
+                      process.env.ACCOUNT_1_PASSWORD,
+                      process.env.ACCOUNT_1_TOTP_SECRET,
+                      process.env.ACCOUNT_1_RECOVERY_EMAIL
+                    ].filter(Boolean);
+                    for (const s of secrets) {
+                      log = log.split(s).join("***");
+                    }
+                    log = log.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "***@***");
+                    const lines = log.trim().split("\n").slice(-100).join("\n");
+                    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, "### Microsoft Rewards Run Log (Sanitized)\n\n```text\n" + lines + "\n```\n");
+                  '
 
             - name: Clean up temporary credentials
               if: always()
-              run: rm -f .env
+              run: rm -f .env /tmp/rewards.log
